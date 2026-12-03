@@ -1,0 +1,793 @@
+# -*- coding: utf-8 -*-
+import datetime
+import os
+import re
+import shutil
+import traceback
+
+import openpyxl
+from kivy.app import App
+from kivy.clock import Clock
+from kivy.core.window import Window
+from kivy.graphics import Color, Rectangle
+from kivy.metrics import dp
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.button import Button
+from kivy.uix.gridlayout import GridLayout
+from kivy.uix.label import Label
+from kivy.uix.popup import Popup
+from kivy.uix.progressbar import ProgressBar
+from kivy.uix.scrollview import ScrollView
+from kivy.uix.tabbedpanel import TabbedPanel, TabbedPanelItem
+from kivy.uix.textinput import TextInput
+from kivy.utils import get_color_from_hex
+
+# ----------------------------------------------------------------------------
+# الإعدادات والمسارات
+# ----------------------------------------------------------------------------
+PREFERRED_FILE_PATH = "/storage/emulated/0/Download/المشاركة المجتمعيه6 v3.xlsx-2026"
+FALLBACK_FILE_PATH = "/storage/emulated/0/Download/المشاركة المجتمعيه6 2026-v3.xlsx"
+
+AR_FONT_CANDIDATES = (
+    "/storage/emulated/0/Download/NotoSansArabic-Regular.ttf",
+    "/storage/emulated/0/Download/NotoSansArabic-VariableFont_wdth,wght.ttf",
+)
+
+STUDENT_SHEET = "قاعدةالبيانات"
+START_ROW = 3
+COL_STUDENT, COL_GUARDIAN, COL_GRADE = 2, 3, 4
+
+COL_JUMADA1, COL_JUMADA1_DATE = 5, 6
+COL_JUMADA2, COL_JUMADA2_DATE = 7, 8
+COL_RAJAB, COL_RAJAB_DATE = 9, 10
+COL_SHABAN, COL_SHABAN_DATE = 11, 12
+COL_TOTAL_DUE = 14
+MONTH_COLS = (COL_JUMADA1, COL_JUMADA2, COL_RAJAB, COL_SHABAN)
+
+WD_SHEET = "السحبيات"
+WD_START_ROW = 5
+WD_COL_TEACHER, WD_COL_AMOUNT, WD_COL_DAY, WD_COL_DATE, WD_COL_NOTES = 1, 2, 3, 4, 5
+
+AR_DAYS = {
+    0: "الاثنين",
+    1: "الثلاثاء",
+    2: "الاربعاء",
+    3: "الخميس",
+    4: "الجمعه",
+    5: "السبت",
+    6: "الاحد",
+}
+
+HIGH_GRADES = ("الخامس", "السادس", "السابع", "الثامن", "التامن", "التاسع")
+FEE_LOW, FEE_HIGH = 6000.0, 8000.0
+
+
+def find_ar_font():
+    for p in AR_FONT_CANDIDATES:
+        if os.path.exists(p):
+            return p
+    return None
+
+
+AR_FONT_PATH = find_ar_font()
+
+AR_FORMS = {
+    "ا": ("\uFE8D", "\uFE8D", "\uFE8E", "\uFE8E"),
+    "أ": ("\uFE83", "\uFE83", "\uFE84", "\uFE84"),
+    "إ": ("\uFE87", "\uFE87", "\uFE88", "\uFE88"),
+    "آ": ("\uFE81", "\uFE81", "\uFE82", "\uFE82"),
+    "ب": ("\uFE8F", "\uFE91", "\uFE92", "\uFE90"),
+    "ت": ("\uFE95", "\uFE97", "\uFE98", "\uFE96"),
+    "ث": ("\uFE99", "\uFE9B", "\uFE9C", "\uFE9A"),
+    "ج": ("\uFE9D", "\uFE9F", "\uFEA0", "\uFE9E"),
+    "ح": ("\uFEA1", "\uFEA3", "\uFEA4", "\uFEA2"),
+    "خ": ("\uFEA5", "\uFEA7", "\uFEA8", "\uFEA6"),
+    "د": ("\uFEA9", "\uFEA9", "\uFEAA", "\uFEAA"),
+    "ذ": ("\uFEAB", "\uFEAB", "\uFEAC", "\uFEAC"),
+    "ر": ("\uFEAD", "\uFEAD", "\uFEAE", "\uFEAE"),
+    "ز": ("\uFEAF", "\uFEAF", "\uFEB0", "\uFEB0"),
+    "س": ("\uFEB1", "\uFEB3", "\uFEB4", "\uFEB2"),
+    "ش": ("\uFEB5", "\uFEB7", "\uFEB8", "\uFEB6"),
+    "ص": ("\uFEB9", "\uFEBB", "\uFEBC", "\uFEBA"),
+    "ض": ("\uFEBD", "\uFEBF", "\uFEC0", "\uFEBE"),
+    "ط": ("\uFEC1", "\uFEC3", "\uFEC4", "\uFEC2"),
+    "ظ": ("\uFEC5", "\uFEC7", "\uFEC8", "\uFEC6"),
+    "ع": ("\uFEC9", "\uFECB", "\uFECC", "\uFECA"),
+    "غ": ("\uFECD", "\uFECF", "\uFED0", "\uFECE"),
+    "ف": ("\uFED1", "\uFED3", "\uFED4", "\uFED2"),
+    "ق": ("\uFED5", "\uFED7", "\uFED8", "\uFED6"),
+    "ك": ("\uFED9", "\uFEDB", "\uFEDC", "\uFEDA"),
+    "ل": ("\uFEDD", "\uFEDF", "\uFEE0", "\uFEDE"),
+    "م": ("\uFEE1", "\uFEE3", "\uFEE4", "\uFEE2"),
+    "ن": ("\uFEE5", "\uFEE7", "\uFEE8", "\uFEE6"),
+    "ه": ("\uFEE9", "\uFEEB", "\uFEEC", "\uFEEA"),
+    "و": ("\uFEED", "\uFEED", "\uFEEE", "\uFEEE"),
+    "ؤ": ("\uFE85", "\uFE85", "\uFE86", "\uFE86"),
+    "ي": ("\uFEF1", "\uFEF3", "\uFEF4", "\uFEF2"),
+    "ى": ("\uFEEF", "\uFEEF", "\uFEF0", "\uFEF0"),
+    "ئ": ("\uFE89", "\uFE8B", "\uFE8C", "\uFE8A"),
+    "ة": ("\uFE93", "\uFE93", "\uFE94", "\uFE94"),
+    "ء": ("\uFE80", "\uFE80", "\uFE80", "\uFE80"),
+}
+NON_JOIN_AFTER = set("اأإآدذرزوؤىةء")
+
+
+def _shape_token(token):
+    if not re.search(r"[\u0600-\u06FF]", token):
+        return token
+    cleaned = re.sub(r"[\u064B-\u065F\u0670]", "", token)
+    chars = list(cleaned)
+    n = len(chars)
+    out = []
+    for i, ch in enumerate(chars):
+        if ch == "ل" and i + 1 < n and chars[i + 1] in ("ا", "أ", "إ", "آ"):
+            prev_joins = i > 0 and chars[i - 1] in AR_FORMS and chars[i - 1] not in NON_JOIN_AFTER
+            lig = {
+                "ا": ("\uFEFB", "\uFEFC"),
+                "أ": ("\uFEF7", "\uFEF8"),
+                "إ": ("\uFEF9", "\uFEFA"),
+                "آ": ("\uFEF5", "\uFEF6"),
+            }[chars[i + 1]]
+            out.append(lig[1] if prev_joins else lig[0])
+            chars[i + 1] = ""
+            continue
+        if not ch:
+            continue
+        if ch not in AR_FORMS:
+            out.append(ch)
+            continue
+        prev_joins = i > 0 and chars[i - 1] in AR_FORMS and chars[i - 1] not in NON_JOIN_AFTER
+        next_joins = ch not in NON_JOIN_AFTER and (i + 1 < n) and (chars[i + 1] in AR_FORMS)
+        forms = AR_FORMS[ch]
+        if prev_joins and next_joins:
+            out.append(forms[2])
+        elif prev_joins:
+            out.append(forms[3])
+        elif next_joins:
+            out.append(forms[1])
+        else:
+            out.append(forms[0])
+    return "".join(reversed(out))
+
+
+def ar_disp(text):
+    s = str(text or "")
+    if not s or not re.search(r"[\u0600-\u06FF]", s):
+        return s
+    lines = []
+    for line in s.splitlines():
+        parts = [_shape_token(p) for p in line.split(" ")]
+        lines.append(" ".join(reversed(parts)))
+    return "\n".join(lines)
+
+
+def norm_ar(text):
+    s = re.sub(r"[\u064B-\u065F\u0670]", "", str(text or ""))
+    s = re.sub(r"[أإآا]", "ا", s)
+    s = s.replace("ة", "ه").replace("ى", "ي")
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def to_num(val):
+    if val is None or str(val).strip() == "":
+        return 0.0
+    try:
+        return float(str(val).replace(",", "").strip())
+    except ValueError:
+        return 0.0
+
+
+def fmt_num(num):
+    return str(int(num)) if float(num).is_integer() else f"{num:g}"
+
+
+def grade_due(grade):
+    g = norm_ar(grade)
+    return FEE_HIGH if any(norm_ar(k) in g for k in HIGH_GRADES) else FEE_LOW
+
+
+def resolve_file_path():
+    for candidate in (PREFERRED_FILE_PATH, FALLBACK_FILE_PATH):
+        if os.path.exists(candidate):
+            return candidate
+    dl_dir = os.path.dirname(PREFERRED_FILE_PATH)
+    if os.path.isdir(dl_dir):
+        matches = [
+            f
+            for f in os.listdir(dl_dir)
+            if "المشاركة" in f
+            and ("2026" in f or "v3" in f)
+            and ".bak" not in f
+            and not f.startswith("~$")
+        ]
+        if matches:
+            return os.path.join(dl_dir, matches[0])
+    return PREFERRED_FILE_PATH
+
+
+def get_active_path():
+    path = resolve_file_path()
+    if os.path.exists(path):
+        return path
+    dl_dir = os.path.dirname(PREFERRED_FILE_PATH)
+    extra = ""
+    if os.path.isdir(dl_dir):
+        found = [f for f in os.listdir(dl_dir) if "المشاركة" in f][:5]
+        if found:
+            extra = "\nFiles in Download:\n" + "\n".join(found)
+    else:
+        extra = f"\nCannot access folder: {dl_dir}"
+    raise FileNotFoundError(f"File not found:\n{PREFERRED_FILE_PATH}{extra}")
+
+
+def find_sheet(wb, sheet_name):
+    target = sheet_name.replace(" ", "").strip()
+    for name in wb.sheetnames:
+        if name.replace(" ", "").strip() == target:
+            return wb[name]
+    raise ValueError(f"Sheet '{sheet_name}' not found.")
+
+
+def last_filled_row(ws, col, first_row):
+    last = first_row - 1
+    for r in range(first_row, ws.max_row + 1):
+        v = ws.cell(r, col).value
+        if v is not None and str(v).strip() != "":
+            last = r
+    return last
+
+
+class Store:
+    def __init__(self):
+        self.path = None
+        self.mtime = None
+        self.students = {}
+        self.by_row = {}
+        self.names = []
+        self.wd_rows = []
+        self._backup_stamp = None
+
+    def ensure_fresh(self):
+        path = get_active_path()
+        mtime = os.path.getmtime(path)
+        if path != self.path or mtime != self.mtime:
+            self._reload(path, mtime)
+
+    def _reload(self, path, mtime):
+        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        try:
+            self._read_students(find_sheet(wb, STUDENT_SHEET))
+            try:
+                self._read_withdrawals(find_sheet(wb, WD_SHEET))
+            except ValueError:
+                self.wd_rows = []
+        finally:
+            wb.close()
+        self.path, self.mtime = path, mtime
+
+    def _read_students(self, ws):
+        max_col = max(COL_TOTAL_DUE, COL_SHABAN_DATE)
+        self.students, self.by_row, self.names = {}, {}, []
+        rows = ws.iter_rows(min_row=START_ROW, max_col=max_col, values_only=True)
+        for r, row in enumerate(rows, START_ROW):
+            def cell(c):
+                return row[c - 1] if c - 1 < len(row) else None
+
+            name = str(cell(COL_STUDENT) or "").strip()
+            if not name or name == "0":
+                continue
+            guardian = str(cell(COL_GUARDIAN) or "").strip()
+            if not guardian or guardian.startswith("="):
+                guardian = " ".join(name.split()[1:])
+            grade = str(cell(COL_GRADE) or "").strip()
+            raw_due = cell(COL_TOTAL_DUE)
+            due = grade_due(grade) if raw_due is None else to_num(raw_due)
+            info = {
+                "row": r,
+                "name": name,
+                "guardian": guardian,
+                "grade": grade,
+                "shown": [
+                    "" if cell(c) in (None, "") else fmt_num(to_num(cell(c)))
+                    for c in MONTH_COLS
+                ],
+                "due": due,
+            }
+            self.by_row[r] = info
+            if name not in self.students:
+                self.students[name] = info
+                self.names.append(name)
+
+    def _read_withdrawals(self, ws):
+        self.wd_rows = []
+        for row in ws.iter_rows(min_row=WD_START_ROW, max_col=WD_COL_NOTES, values_only=True):
+            teacher = str(row[WD_COL_TEACHER - 1] or "").strip()
+            if not teacher:
+                continue
+            self.wd_rows.append((
+                teacher,
+                to_num(row[WD_COL_AMOUNT - 1]),
+                str(row[WD_COL_DAY - 1] or "").strip(),
+                str(row[WD_COL_DATE - 1] or "")[:10],
+                str(row[WD_COL_NOTES - 1] or "").strip(),
+            ))
+
+    def find(self, query):
+        q = query.strip()
+        if not q:
+            return None
+        if q in self.students:
+            return self.students[q]
+        nq = norm_ar(q)
+        for n in self.names:
+            if norm_ar(n) == nq:
+                return self.students[n]
+        for n in self.names:
+            if q in n or nq in norm_ar(n):
+                return self.students[n]
+        return None
+
+    def suggest(self, query, limit=6):
+        q = query.strip()
+        nq = norm_ar(q)
+        if len(nq) < 2:
+            return []
+        out = []
+        for n in self.names:
+            if q in n or nq in norm_ar(n):
+                out.append(n)
+                if len(out) >= limit:
+                    break
+        return out
+
+    def _backup(self, path):
+        today_tag = datetime.datetime.now().strftime("%Y-%m-%d")
+        if self._backup_stamp != today_tag:
+            try:
+                shutil.copy2(path, f"{path}.{today_tag}.bak")
+            except OSError:
+                pass
+            self._backup_stamp = today_tag
+
+    def save_student(self, student, guardian, grade, raws):
+        self.ensure_fresh()
+        path = self.path
+        wb = openpyxl.load_workbook(path)
+        ws = find_sheet(wb, STUDENT_SHEET)
+        last_r = last_filled_row(ws, COL_STUDENT, START_ROW)
+
+        target = None
+        for r in range(START_ROW, last_r + 1):
+            ex = str(ws.cell(r, COL_STUDENT).value or "").strip()
+            if ex == student or norm_ar(ex) == norm_ar(student):
+                target, student = r, ex
+                break
+        if target is None:
+            for r in range(START_ROW, last_r + 1):
+                ex = str(ws.cell(r, COL_STUDENT).value or "").strip()
+                if student in ex or norm_ar(student) in norm_ar(ex):
+                    target, student = r, ex
+                    break
+
+        if target is not None:
+            action = f"Updated row {target}"
+        else:
+            target = last_r + 1
+            ws.cell(target, COL_STUDENT, student)
+            action = f"Added new student at row {target}"
+
+        if guardian and not str(ws.cell(target, COL_GUARDIAN).value or "").startswith("="):
+            ws.cell(target, COL_GUARDIAN, guardian)
+        if grade and not str(ws.cell(target, COL_GRADE).value or "").startswith("="):
+            ws.cell(target, COL_GRADE, grade)
+
+        eff_grade = grade or str(ws.cell(target, COL_GRADE).value or "")
+        cached = self.by_row.get(target)
+        due = cached["due"] if cached and cached["due"] > 0 else 0.0
+        if due <= 0:
+            due = grade_due(eff_grade)
+
+        raws = [r.strip() for r in raws]
+        vals = [to_num(r) for r in raws]
+        entered = [v for r, v in zip(raws, vals) if r != "" and v > 0]
+
+        split_full = False
+        if len(entered) == 1 and entered[0] >= due > 0:
+            vals = [due / 4.0] * 4
+            raws = [fmt_num(due / 4.0)] * 4
+            split_full = True
+
+        today = datetime.datetime.now().strftime("%Y-%m-%d")
+        date_cols = (COL_JUMADA1_DATE, COL_JUMADA2_DATE, COL_RAJAB_DATE, COL_SHABAN_DATE)
+        for raw, val, col_amt, col_dt in zip(raws, vals, MONTH_COLS, date_cols):
+            if raw == "":
+                continue
+            old_val = to_num(ws.cell(target, col_amt).value)
+            old_dt = ws.cell(target, col_dt).value
+            ws.cell(target, col_amt, int(val) if float(val).is_integer() else val)
+            if val > 0:
+                if split_full or val != old_val or old_dt is None or str(old_dt).strip() == "":
+                    ws.cell(target, col_dt, today)
+            else:
+                ws.cell(target, col_dt, None)
+
+        total = sum(vals)
+        if due > 0 and total >= due:
+            for col_amt, col_dt in zip(MONTH_COLS, date_cols):
+                if to_num(ws.cell(target, col_amt).value) > 0:
+                    cur = ws.cell(target, col_dt).value
+                    if cur is None or str(cur).strip() == "":
+                        ws.cell(target, col_dt, today)
+
+        self._backup(path)
+        wb.calculation.fullCalcOnLoad = True
+        wb.save(path)
+
+        self.mtime = os.path.getmtime(path)
+        info = {
+            "row": target,
+            "name": student,
+            "guardian": guardian or (cached or {}).get("guardian", ""),
+            "grade": eff_grade,
+            "shown": [
+                fmt_num(v) if r != "" else (cached["shown"][i] if cached else "")
+                for i, (r, v) in enumerate(zip(raws, vals))
+            ],
+            "due": due,
+        }
+        self.by_row[target] = info
+        if student not in self.students:
+            self.names.append(student)
+        self.students[student] = info
+        return {
+            "action": action,
+            "split": split_full,
+            "date": today,
+            "total": total,
+            "due": due,
+            "remaining": max(0.0, due - total),
+        }
+
+    def add_withdrawal(self, teacher, amount, notes):
+        self.ensure_fresh()
+        path = self.path
+        wb = openpyxl.load_workbook(path)
+        ws = find_sheet(wb, WD_SHEET)
+        target = last_filled_row(ws, WD_COL_TEACHER, WD_START_ROW) + 1
+
+        now = datetime.datetime.now()
+        day, date_str = AR_DAYS.get(now.weekday(), ""), now.strftime("%Y-%m-%d")
+        ws.cell(target, WD_COL_TEACHER, teacher)
+        ws.cell(target, WD_COL_AMOUNT, int(amount) if float(amount).is_integer() else amount)
+        ws.cell(target, WD_COL_DAY, day)
+        ws.cell(target, WD_COL_DATE, date_str)
+        ws.cell(target, WD_COL_NOTES, notes or None)
+
+        self._backup(path)
+        wb.calculation.fullCalcOnLoad = True
+        wb.save(path)
+        self.mtime = os.path.getmtime(path)
+        self.wd_rows.append((teacher, float(amount), day, date_str, notes))
+        return {"row": target, "day": day, "date": date_str}
+
+    def wd_total(self):
+        return sum(r[1] for r in self.wd_rows)
+
+    def wd_recent(self, n=6):
+        return list(reversed(self.wd_rows[-n:]))
+
+
+def set_bg(widget, hex_color):
+    with widget.canvas.before:
+        Color(*get_color_from_hex(hex_color))
+        rect = Rectangle(pos=widget.pos, size=widget.size)
+
+    def _sync(*_):
+        rect.pos = widget.pos
+        rect.size = widget.size
+
+    widget.bind(pos=_sync, size=_sync)
+
+
+def make_input(hint="", multiline=False, font_file=None):
+    kw = dict(
+        hint_text=hint,
+        multiline=multiline,
+        size_hint_y=None,
+        height=dp(44),
+        padding=[dp(10), dp(10)],
+        background_color=get_color_from_hex("#F8FAFC"),
+        foreground_color=get_color_from_hex("#0F172A"),
+    )
+    if font_file:
+        kw["font_name"] = font_file
+    return TextInput(**kw)
+
+
+def make_btn(text, hex_bg, callback, font_file=None):
+    kw = dict(
+        text=text,
+        size_hint_y=None,
+        height=dp(44),
+        background_normal="",
+        background_color=get_color_from_hex(hex_bg),
+        color=(1, 1, 1, 1),
+        bold=True,
+        on_release=lambda *_: callback(),
+    )
+    if font_file:
+        kw["font_name"] = font_file
+    return Button(**kw)
+
+
+def show_popup(title, message):
+    box = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(10))
+    box.add_widget(Label(text=ar_disp(message), text_size=(dp(280), None), halign="center", valign="middle"))
+    btn = Button(text="OK", size_hint_y=None, height=dp(40))
+    box.add_widget(btn)
+    pop = Popup(title=title, content=box, size_hint=(0.85, 0.45))
+    btn.bind(on_release=pop.dismiss)
+    pop.open()
+
+
+class CommunityShareApp(App):
+    def build(self):
+        Window.clearcolor = get_color_from_hex("#F1F5F9")
+        self.store = Store()
+        self.cur_due = 0.0
+
+        root = BoxLayout(orientation="vertical", padding=dp(6), spacing=dp(6))
+
+        header = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(58), padding=[dp(12), dp(6)])
+        set_bg(header, "#0F3D5E")
+        header.add_widget(Label(text="Community Share 2026", bold=True, font_size="18sp", halign="left", text_size=(dp(320), None)))
+        self.lbl_sub = Label(text="Students | Withdrawals", font_size="12sp", color=get_color_from_hex("#BAE6FD"), halign="left", text_size=(dp(320), None))
+        header.add_widget(self.lbl_sub)
+        root.add_widget(header)
+
+        panel = TabbedPanel(do_default_tab=False)
+        tab_st = TabbedPanelItem(text="Students")
+        tab_wd = TabbedPanelItem(text="Withdrawals")
+        panel.add_widget(tab_st)
+        panel.add_widget(tab_wd)
+
+        tab_st.content = self._build_students_tab()
+        tab_wd.content = self._build_withdrawals_tab()
+        root.add_widget(panel)
+
+        status_kw = dict(text="Ready", size_hint_y=None, height=dp(32), color=get_color_from_hex("#475569"))
+        if AR_FONT_PATH:
+            status_kw["font_name"] = AR_FONT_PATH
+        self.lbl_status = Label(**status_kw)
+        root.add_widget(self.lbl_status)
+
+        Clock.schedule_once(lambda *_: self.refresh_data(), 0.1)
+        return root
+
+    def _build_students_tab(self):
+        scroll = ScrollView()
+        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(4), size_hint_y=None)
+        box.bind(minimum_height=box.setter("height"))
+
+        self.e_student = make_input("Student name (type to search)", font_file=AR_FONT_PATH)
+        self.e_student.bind(text=lambda *_: self.on_name_typed())
+        box.add_widget(self.e_student)
+
+        self.sugg_box = BoxLayout(orientation="vertical", spacing=dp(2), size_hint_y=None, height=0)
+        box.add_widget(self.sugg_box)
+
+        row_gg = BoxLayout(spacing=dp(6), size_hint_y=None, height=dp(44))
+        self.e_guardian = make_input("Guardian", font_file=AR_FONT_PATH)
+        self.e_grade = make_input("Grade", font_file=AR_FONT_PATH)
+        self.e_grade.bind(text=lambda *_: self.update_live_summary())
+        row_gg.add_widget(self.e_guardian)
+        row_gg.add_widget(self.e_grade)
+        box.add_widget(row_gg)
+
+        box.add_widget(make_btn("Search Student", "#2563EB", self.do_search))
+
+        grid_m = GridLayout(cols=2, spacing=dp(6), size_hint_y=None, height=dp(94))
+        self.e_m1 = make_input("Jumada I")
+        self.e_m2 = make_input("Jumada II")
+        self.e_m3 = make_input("Rajab")
+        self.e_m4 = make_input("Shaban")
+        self.month_entries = (self.e_m1, self.e_m2, self.e_m3, self.e_m4)
+        for e in self.month_entries:
+            e.bind(text=lambda *_: self.update_live_summary())
+            grid_m.add_widget(e)
+        box.add_widget(grid_m)
+
+        self.lbl_summary = Label(
+            text="Paid: 0  |  Due: 0  |  Rem: 0",
+            bold=True,
+            size_hint_y=None,
+            height=dp(34),
+            color=get_color_from_hex("#15803D"),
+        )
+        box.add_widget(self.lbl_summary)
+
+        self.prog = ProgressBar(max=100, value=0, size_hint_y=None, height=dp(14))
+        box.add_widget(self.prog)
+
+        row_act = BoxLayout(spacing=dp(6), size_hint_y=None, height=dp(44))
+        row_act.add_widget(make_btn("Save Student", "#0F3D5E", self.do_save_student))
+        row_act.add_widget(make_btn("Clear", "#64748B", self.clear_student_form))
+        box.add_widget(row_act)
+
+        scroll.add_widget(box)
+        return scroll
+
+    def _build_withdrawals_tab(self):
+        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(4))
+        self.e_teacher = make_input("Teacher name", font_file=AR_FONT_PATH)
+        self.e_wd_amt = make_input("Amount")
+        self.e_wd_notes = make_input("Notes (optional)", font_file=AR_FONT_PATH)
+        box.add_widget(self.e_teacher)
+        box.add_widget(self.e_wd_amt)
+        box.add_widget(self.e_wd_notes)
+        box.add_widget(make_btn("Save Withdrawal", "#0F3D5E", self.do_save_withdrawal))
+
+        self.lbl_wd_total = Label(
+            text="Total Withdrawn: 0",
+            bold=True,
+            size_hint_y=None,
+            height=dp(36),
+            color=get_color_from_hex("#B91C1C"),
+        )
+        box.add_widget(self.lbl_wd_total)
+
+        rec_kw = dict(
+            text="",
+            size_hint_y=None,
+            height=dp(120),
+            halign="right",
+            valign="top",
+            color=get_color_from_hex("#0F172A"),
+        )
+        if AR_FONT_PATH:
+            rec_kw["font_name"] = AR_FONT_PATH
+        self.lbl_wd_recent = Label(**rec_kw)
+        self.lbl_wd_recent.bind(size=lambda w, s: setattr(w, "text_size", (w.width, None)))
+        box.add_widget(self.lbl_wd_recent)
+        return box
+
+    def set_status(self, msg):
+        self.lbl_status.text = ar_disp(msg)
+
+    def clear_suggestions(self):
+        self.sugg_box.clear_widgets()
+        self.sugg_box.height = 0
+
+    def on_name_typed(self):
+        q = self.e_student.text
+        matches = self.store.suggest(q, limit=5)
+        self.clear_suggestions()
+        if matches and q.strip() not in matches:
+            for m in matches:
+                b_kw = dict(text=ar_disp(m), size_hint_y=None, height=dp(34))
+                if AR_FONT_PATH:
+                    b_kw["font_name"] = AR_FONT_PATH
+                b = Button(**b_kw)
+                b.bind(on_release=lambda _, name=m: self.pick_suggestion(name))
+                self.sugg_box.add_widget(b)
+            self.sugg_box.height = dp(36) * len(matches)
+        self.update_live_summary()
+
+    def pick_suggestion(self, name):
+        self.e_student.text = name
+        self.clear_suggestions()
+        self.do_search()
+
+    def do_search(self):
+        self.clear_suggestions()
+        q = self.e_student.text.strip()
+        if not q:
+            self.set_status("Enter a student name to search.")
+            return
+        try:
+            self.store.ensure_fresh()
+            info = self.store.find(q)
+            if not info:
+                self.cur_due = grade_due(self.e_grade.text.strip())
+                self.update_live_summary()
+                self.set_status(f"Not found: {ar_disp(q)} (new record mode)")
+                return
+            self.e_student.text = info["name"]
+            self.e_guardian.text = info["guardian"]
+            self.e_grade.text = info["grade"]
+            for ent, val_str in zip(self.month_entries, info["shown"]):
+                ent.text = val_str
+            self.cur_due = info["due"] if info["due"] > 0 else grade_due(info["grade"])
+            self.update_live_summary()
+            self.set_status(f"Loaded row {info['row']}: {ar_disp(info['name'])}")
+        except Exception as exc:
+            traceback.print_exc()
+            show_popup("Search Error", str(exc))
+
+    def update_live_summary(self):
+        paid = sum(to_num(e.text) for e in self.month_entries)
+        g_txt = self.e_grade.text.strip()
+        due = self.cur_due if self.cur_due > 0 else (grade_due(g_txt) if g_txt else 0.0)
+        rem = max(0.0, due - paid) if due > 0 else 0.0
+        self.lbl_summary.text = f"Paid: {fmt_num(paid)}  |  Due: {fmt_num(due)}  |  Rem: {fmt_num(rem)}"
+        self.prog.value = min(100.0, max(0.0, (paid / due) * 100.0)) if due > 0 else 0.0
+
+    def clear_student_form(self):
+        self.clear_suggestions()
+        self.e_student.text = ""
+        self.e_guardian.text = ""
+        self.e_grade.text = ""
+        for e in self.month_entries:
+            e.text = ""
+        self.cur_due = 0.0
+        self.update_live_summary()
+        self.set_status("Form cleared.")
+
+    def do_save_student(self):
+        self.clear_suggestions()
+        student = self.e_student.text.strip()
+        if not student:
+            self.set_status("Please enter the student name.")
+            return
+        try:
+            res = self.store.save_student(
+                student,
+                self.e_guardian.text.strip(),
+                self.e_grade.text.strip(),
+                [e.text for e in self.month_entries],
+            )
+            self.cur_due = res["due"]
+            self.update_live_summary()
+            self._update_header()
+            extra = " (split across 4 months)" if res["split"] else ""
+            self.set_status(f"{res['action']}{extra} | Paid: {fmt_num(res['total'])}")
+        except PermissionError:
+            show_popup("File In Use", "Close the Excel file in other apps first, then save.")
+        except Exception as exc:
+            traceback.print_exc()
+            show_popup("Save Error", str(exc))
+
+    def do_save_withdrawal(self):
+        teacher = self.e_teacher.text.strip()
+        amt = to_num(self.e_wd_amt.text.strip())
+        if not teacher or amt <= 0:
+            self.set_status("Enter valid teacher name and positive amount.")
+            return
+        try:
+            res = self.store.add_withdrawal(teacher, amt, self.e_wd_notes.text.strip())
+            self.e_wd_amt.text = ""
+            self.e_wd_notes.text = ""
+            self._refresh_wd()
+            self._update_header()
+            self.set_status(f"Withdrawal saved (row {res['row']}) on {res['date']}")
+        except PermissionError:
+            show_popup("File In Use", "Close the Excel file in other apps first, then save.")
+        except Exception as exc:
+            traceback.print_exc()
+            show_popup("Save Error", str(exc))
+
+    def _refresh_wd(self):
+        self.lbl_wd_total.text = f"Total Withdrawn: {fmt_num(self.store.wd_total())}"
+        lines = [
+            ar_disp(f"{t} | {fmt_num(a)} | {dt} | {n}")
+            for t, a, _d, dt, n in self.store.wd_recent(5)
+        ]
+        self.lbl_wd_recent.text = "\n".join(lines)
+
+    def _update_header(self):
+        self.lbl_sub.text = f"Students: {len(self.store.names)}  |  Withdrawals Total: {fmt_num(self.store.wd_total())}"
+
+    def refresh_data(self):
+        try:
+            self.store.ensure_fresh()
+            self._refresh_wd()
+            self._update_header()
+            self.update_live_summary()
+            self.set_status(f"Loaded {len(self.store.names)} students.")
+        except Exception as exc:
+            traceback.print_exc()
+            show_popup("Load Error", str(exc))
+
+
+if __name__ == "__main__":
+    CommunityShareApp().run()
